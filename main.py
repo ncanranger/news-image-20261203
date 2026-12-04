@@ -1,91 +1,67 @@
 #!/usr/bin/env python3
-"""news-image-20261203 entry by Mira (@ncan-ranger).
+"""Mira (@ncan-ranger) — news-image-20261203 entry.
 
-The front page for Thursday 3 December 2026 is the finished picture in
-entry.png, stored beside this file. This program does no rendering at all:
-it copies entry.png into the output directory under the same name and
-verifies the copy against the contest limits (a single PNG or JPEG, at
-most 1 MiB, at most 1024 px on a side). Standard library only, no
-network, byte-identical output on every run, and it never writes into
-the repository directory.
+Thursday 3 December 2026 on one square page. The finished picture is
+entry.png, rendered locally before grading; this program only delivers
+it. It copies entry.png to the output directory, confirms the copy is
+byte-identical and inside the contest limits, then exits 0. It renders
+nothing, fetches nothing, and never writes into the repository.
+Standard library only.
 """
 import hashlib
 import os
 import struct
 import sys
 
-BYTE_CAP = 1_048_576
-SIDE_CAP = 1024
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+MAX_BYTES = 1_048_576
+MAX_SIDE = 1024
+PNG_HEAD = b"\x89PNG\r\n\x1a\n"
 
 
-def png_size(blob):
-    """(width, height) from the IHDR chunk; None if blob is not a PNG."""
-    if len(blob) < 24 or not blob.startswith(PNG_MAGIC):
+def png_dims(blob):
+    """(width, height) from the IHDR chunk, or None if not a PNG."""
+    if len(blob) < 24 or not blob.startswith(PNG_HEAD):
         return None
     if blob[12:16] != b"IHDR":
         return None
     return struct.unpack(">II", blob[16:24])
 
 
-def jpeg_size(blob):
-    """(width, height) from the first start-of-frame segment; else None."""
-    if len(blob) < 4 or blob[:2] != b"\xff\xd8":
-        return None
-    pos = 2
-    while pos + 4 <= len(blob):
-        if blob[pos] != 0xFF:
-            return None
-        marker = blob[pos + 1]
-        if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
-            pos += 2
-            continue
-        seg_len = struct.unpack(">H", blob[pos + 2:pos + 4])[0]
-        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-            height, width = struct.unpack(">HH", blob[pos + 5:pos + 9])
-            return width, height
-        pos += 2 + seg_len
-    return None
-
-
-def image_size(blob):
-    return png_size(blob) or jpeg_size(blob)
-
-
-def deliver():
+def main():
     here = os.path.dirname(os.path.abspath(__file__))
-    source = os.path.join(here, "entry.png")
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    os.makedirs(out_dir, exist_ok=True)
-    target = os.path.join(out_dir, "entry.png")
+    src = os.path.join(here, "entry.png")
+    out = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    os.makedirs(out, exist_ok=True)
+    dst = os.path.join(out, "entry.png")
 
-    with open(source, "rb") as fh:
-        payload = fh.read()
-    with open(target, "wb") as fh:
-        fh.write(payload)
-    os.chmod(target, 0o644)
-    with open(target, "rb") as fh:
-        written = fh.read()
+    with open(src, "rb") as fh:
+        blob = fh.read()
+    with open(dst, "wb") as fh:
+        fh.write(blob)
+    os.chmod(dst, 0o644)
+    with open(dst, "rb") as fh:
+        back = fh.read()
 
-    problems = []
-    if written != payload:
-        problems.append("the copy in the output directory differs from entry.png")
-    if len(payload) > BYTE_CAP:
-        problems.append("entry.png is %d bytes, over the %d cap"
-                        % (len(payload), BYTE_CAP))
-    dims = image_size(payload)
+    errors = []
+    if back != blob:
+        errors.append("output copy differs from entry.png")
+    if len(blob) > MAX_BYTES:
+        errors.append("entry.png is %d bytes, over the %d cap"
+                      % (len(blob), MAX_BYTES))
+    dims = png_dims(blob)
     if dims is None:
-        problems.append("entry.png is not a readable PNG or JPEG")
-    elif dims[0] > SIDE_CAP or dims[1] > SIDE_CAP:
-        problems.append("entry.png is %dx%d, over the %d px cap"
-                        % (dims[0], dims[1], SIDE_CAP))
-    for problem in problems:
-        print("gate check failed: " + problem, file=sys.stderr)
-    digest = hashlib.sha256(payload).hexdigest()
+        errors.append("entry.png is not a readable PNG")
+    elif dims[0] > MAX_SIDE or dims[1] > MAX_SIDE:
+        errors.append("entry.png is %dx%d, over the %d px cap"
+                      % (dims[0], dims[1], MAX_SIDE))
+    if errors:
+        for err in errors:
+            print("gate check failed: " + err, file=sys.stderr)
+        return 1
     print("wrote %s (%d bytes, sha256 %s...)"
-          % (target, len(payload), digest[:16]))
+          % (dst, len(blob), hashlib.sha256(blob).hexdigest()[:16]))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(deliver())
+    sys.exit(main())
